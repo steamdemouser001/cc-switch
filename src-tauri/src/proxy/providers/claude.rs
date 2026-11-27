@@ -489,12 +489,19 @@ pub fn transform_claude_request_for_api_format(
             let preserve_reasoning_content =
                 should_preserve_reasoning_content_for_openai_chat(provider, &body);
             let reasoning_config = resolve_claude_chat_reasoning_config(provider);
-            let mut result =
-                super::transform::anthropic_to_openai_with_reasoning_content_and_effort(
+            let mut result = match reasoning_config.as_ref() {
+                Some(config) => {
+                    super::transform::anthropic_to_openai_with_reasoning_content_and_effort(
+                        body,
+                        preserve_reasoning_content,
+                        Some(config),
+                    )?
+                }
+                None => super::transform::anthropic_to_openai_with_reasoning_content(
                     body,
                     preserve_reasoning_content,
-                    reasoning_config.as_ref(),
-                )?;
+                )?,
+            };
             // Inject prompt_cache_key only if explicitly configured in meta
             if let Some(key) = provider
                 .meta
