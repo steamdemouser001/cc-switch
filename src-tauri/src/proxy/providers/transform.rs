@@ -2711,7 +2711,7 @@ mod tests {
             "messages": [{"role": "user", "content": "Hello"}]
         });
 
-        let result = anthropic_to_openai(input).unwrap();
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         assert!(result.get("reasoning_effort").is_none());
     }
 
