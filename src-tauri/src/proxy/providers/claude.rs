@@ -371,10 +371,18 @@ fn claude_responses_targets_xai(provider: &Provider) -> bool {
 /// `output_config.effort` 会被静默丢弃，上游只能跑自己的默认档。provider 声明
 /// `supportsEffort` 后以声明为准，不再依赖模型名。
 fn resolve_claude_chat_reasoning_config(provider: &Provider) -> Option<ClaudeChatReasoningConfig> {
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.claude_chat_reasoning.clone())
+    let meta = provider.meta.as_ref()?;
+    // 官方 `claudeReasoningEffort` 显式设为 off / passthrough 时由
+    // `claude_reasoning` 统一处理，转换层不再写，避免两个开关各写一次。
+    if meta
+        .claude_reasoning_effort
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|mode| matches!(mode, "off" | "passthrough"))
+    {
+        return None;
+    }
+    meta.claude_chat_reasoning.clone()
 }
 
 pub fn transform_claude_request_for_api_format(
@@ -434,7 +442,7 @@ pub fn transform_claude_request_for_api_format(
         let base_url = ClaudeAdapter::new()
             .extract_base_url(provider)
             .unwrap_or_default();
-        super::claude_reasoning::plan(&body, provider, &base_url)
+        super::claude_reasoning::plan(&body, provider, &base_url, api_format)
     } else {
         super::claude_reasoning::EffortPlan::Unchanged
     };

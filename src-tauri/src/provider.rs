@@ -552,11 +552,12 @@ pub struct CodexChatReasoningConfig {
 /// 写 `reasoning_effort`。网关场景下转换层看到的是映射后的上游模型名（如
 /// `deepseek-v4.1-flash`），不在白名单里，客户端发来的 `output_config.effort`
 /// 会被静默丢弃，上游只能跑自己的默认档。声明本字段后以 provider 为准，不再依赖
-/// 模型名。未配置（None）时保持既有白名单行为不变。
+/// 模型名。未配置（None）时白名单模型仍由转换层处理，其余模型交给
+/// `claude_reasoning` 的官方自动识别。
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct ClaudeChatReasoningConfig {
     /// 上游是否接受 effort 参数。Some(true) 走 provider 声明；Some(false) 明确不写
-    /// effort（连白名单模型也不写）；None 走既有模型名白名单。
+    /// effort（连白名单模型也不写）；None 走官方默认。
     #[serde(rename = "supportsEffort", skip_serializing_if = "Option::is_none")]
     pub supports_effort: Option<bool>,
     /// effort 字段名，缺省 `reasoning_effort`。`reasoning.effort` 写嵌套对象
@@ -564,8 +565,9 @@ pub struct ClaudeChatReasoningConfig {
     /// 供自定义网关使用。
     #[serde(rename = "effortParam", skip_serializing_if = "Option::is_none")]
     pub effort_param: Option<String>,
-    /// 档位映射方式：`passthrough`（缺省，原样透传，`max` 不被降级）/ `deepseek` /
-    /// `low_high`。取值语义与 Codex 路径的 `codexChatReasoning.effortValueMode` 一致。
+    /// 档位映射方式：`auto`（交给官方自动识别；白名单模型仍由转换层写）/
+    /// `passthrough`（缺省，原样透传，`max` 不被降级）/ `deepseek` / `low_high`。
+    /// 取值语义与 Codex 路径的 `codexChatReasoning.effortValueMode` 一致。
     #[serde(rename = "effortValueMode", skip_serializing_if = "Option::is_none")]
     pub effort_value_mode: Option<String>,
 }

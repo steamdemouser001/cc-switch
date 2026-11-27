@@ -14,7 +14,7 @@
 //! 关思考（`thinking` 缺省或 disabled）时不发档位，交给上游默认。托管账号（Copilot、
 //! Codex / xAI OAuth）的模型和参数由平台限定，自动模式下保持转换层的结果。
 
-use crate::provider::Provider;
+use crate::provider::{ClaudeChatReasoningConfig, Provider};
 use crate::provider_kind::{is_copilot_url, ProviderKind};
 use serde_json::{json, Value};
 
@@ -32,9 +32,14 @@ pub(crate) enum EffortPlan {
 const OVERRIDE_MODES: [&str; 2] = ["off", "passthrough"];
 
 /// 决定这次请求发哪一档。`body` 是模型映射后的 Anthropic 请求体，`base_url` 是
-/// 供应商的上游地址。
-pub(crate) fn plan(body: &Value, provider: &Provider, base_url: &str) -> EffortPlan {
-    let (plan, reason) = decide(body, provider, base_url);
+/// 供应商的上游地址，`api_format` 决定 fork 的 Chat-only 声明是否适用。
+pub(crate) fn plan(
+    body: &Value,
+    provider: &Provider,
+    base_url: &str,
+    api_format: &str,
+) -> EffortPlan {
+    let (plan, reason) = decide(body, provider, base_url, api_format);
     if plan != EffortPlan::Unchanged {
         log::debug!(
             "[Reasoning] Claude 路由档位：provider={}, model={}, plan={plan:?}, reason={reason}",
@@ -47,7 +52,12 @@ pub(crate) fn plan(body: &Value, provider: &Provider, base_url: &str) -> EffortP
     plan
 }
 
-fn decide(body: &Value, provider: &Provider, base_url: &str) -> (EffortPlan, &'static str) {
+fn decide(
+    body: &Value,
+    provider: &Provider,
+    base_url: &str,
+    api_format: &str,
+) -> (EffortPlan, &'static str) {
     let model = body
         .get("model")
         .and_then(Value::as_str)
@@ -60,6 +70,28 @@ fn decide(body: &Value, provider: &Provider, base_url: &str) -> (EffortPlan, &'s
         // 原样发送：客户端要哪档发哪档（自动判定为不发的厂商也发），关思考时照样不发。
         let plan = requested_effort(body).map_or(EffortPlan::Omit, EffortPlan::Send);
         return (plan, "override:passthrough");
+    }
+
+    // fork 的 provider 级声明（`meta.claudeChatReasoning`，只作用于 Chat 路由）：
+    // - `supportsEffort: false`：明确不发，转换层也没写。
+    // - 显式档位映射：转换层已按声明写入，保持原样，别让自动识别覆盖。
+    // - `effortValueMode: "auto"`：与未声明相同，交给官方自动识别；白名单模型仍由
+    //   转换层写（见 `transform::resolve_claude_chat_effort`）。
+    // 官方 `claudeReasoningEffort`（off/passthrough）在上面，用户显式选择时优先。
+    if api_format == "openai_chat" {
+        if let Some(config) = provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.claude_chat_reasoning.as_ref())
+        {
+            match config.supports_effort {
+                Some(false) => return (EffortPlan::Omit, "provider-declared:off"),
+                Some(true) if !is_auto_effort_mode(config) => {
+                    return (EffortPlan::Unchanged, "provider-declared");
+                }
+                _ => {}
+            }
+        }
     }
 
     if super::transform::supports_reasoning_effort(model) {
@@ -119,6 +151,15 @@ fn is_known_non_reasoning_model(model: &str) -> bool {
         .and_then(|rest| rest.chars().next())
         .is_some_and(|c| c.is_ascii_digit() && c < '5');
     gpt_before_5 || name.starts_with("chatgpt-4") || name.starts_with("llama")
+}
+
+/// fork 的 `claudeChatReasoning.effortValueMode = "auto"`：完全走官方自动识别。
+fn is_auto_effort_mode(config: &ClaudeChatReasoningConfig) -> bool {
+    config
+        .effort_value_mode
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|mode| mode == "auto")
 }
 
 fn override_mode(provider: &Provider) -> Option<&str> {
@@ -209,7 +250,12 @@ pub(crate) fn apply(result: &mut Value, api_format: &str, plan: EffortPlan) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::ProviderMeta;
+    use crate::provider::{ClaudeChatReasoningConfig, ProviderMeta};
+
+    /// 这些用例默认按 Chat 路由决策。
+    fn plan(body: &Value, provider: &Provider, base_url: &str) -> EffortPlan {
+        super::plan(body, provider, base_url, "openai_chat")
+    }
 
     fn provider(name: &str, meta: Option<ProviderMeta>) -> Provider {
         Provider {
@@ -254,6 +300,20 @@ mod tests {
     fn with_override(mode: &str) -> Option<ProviderMeta> {
         Some(ProviderMeta {
             claude_reasoning_effort: Some(mode.to_string()),
+            ..Default::default()
+        })
+    }
+
+    fn with_chat_reasoning(
+        supports_effort: Option<bool>,
+        effort_value_mode: Option<&str>,
+    ) -> Option<ProviderMeta> {
+        Some(ProviderMeta {
+            claude_chat_reasoning: Some(ClaudeChatReasoningConfig {
+                supports_effort,
+                effort_param: None,
+                effort_value_mode: effort_value_mode.map(ToString::to_string),
+            }),
             ..Default::default()
         })
     }
@@ -515,6 +575,74 @@ mod tests {
                 "{mode}"
             );
         }
+    }
+
+    #[test]
+    fn fork_provider_off_omits_effort_even_for_reasoning_vendor() {
+        let p = provider("gateway", with_chat_reasoning(Some(false), None));
+        assert_eq!(
+            plan(&body("deepseek-v4.1-flash", Some("max")), &p, RELAY),
+            EffortPlan::Omit
+        );
+    }
+
+    #[test]
+    fn fork_provider_explicit_mode_keeps_transform_result() {
+        let p = provider("gateway", with_chat_reasoning(Some(true), None));
+        assert_eq!(
+            plan(&body("deepseek-v4.1-flash", Some("max")), &p, RELAY),
+            EffortPlan::Unchanged
+        );
+    }
+
+    #[test]
+    fn fork_provider_auto_uses_official_detection() {
+        let p = provider("gateway", with_chat_reasoning(Some(true), Some("auto")));
+        // 认出 DeepSeek：max 原样保留。
+        assert_eq!(
+            plan(&body("deepseek-v4.1-flash", Some("max")), &p, RELAY),
+            EffortPlan::Send("max")
+        );
+        // 认不出的上游按官方保守三档收敛。
+        assert_eq!(
+            plan(&body("custom-model", Some("max")), &p, RELAY),
+            EffortPlan::Send("high")
+        );
+    }
+
+    #[test]
+    fn fork_provider_config_only_applies_to_chat_route() {
+        let p = provider(
+            "gateway",
+            with_chat_reasoning(Some(true), Some("passthrough")),
+        );
+        assert_eq!(
+            super::plan(
+                &body("custom-model", Some("max")),
+                &p,
+                RELAY,
+                "openai_responses"
+            ),
+            EffortPlan::Send("high")
+        );
+    }
+
+    #[test]
+    fn official_override_wins_over_fork_declaration() {
+        let meta = Some(ProviderMeta {
+            claude_reasoning_effort: Some("passthrough".to_string()),
+            claude_chat_reasoning: Some(ClaudeChatReasoningConfig {
+                supports_effort: Some(false),
+                effort_param: None,
+                effort_value_mode: None,
+            }),
+            ..Default::default()
+        });
+        let p = provider("gateway", meta);
+        assert_eq!(
+            plan(&body("deepseek-v4.1-flash", Some("max")), &p, RELAY),
+            EffortPlan::Send("max")
+        );
     }
 
     #[test]

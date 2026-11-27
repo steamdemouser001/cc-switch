@@ -231,6 +231,8 @@ fn resolve_requested_effort_verbatim(body: &Value) -> Option<String> {
 /// - provider 声明 `supportsEffort: true` → 以 provider 为准（字段名与档位映射由
 ///   配置决定），不再看模型名白名单；这是网关场景（映射后的上游模型名不在白名单
 ///   里）唯一能拿到 effort 的路径。
+/// - provider 声明 `effortValueMode: "auto"` → 不在这里写非白名单模型，交给
+///   `claude_reasoning` 的官方自动识别；白名单模型仍按原逻辑写。
 /// - provider 声明 `supportsEffort: false` → 明确不写，含白名单模型。
 /// - 未声明（None）→ 保持既有模型名白名单行为，逐字节不变。
 fn resolve_claude_chat_effort<'a>(
@@ -238,9 +240,16 @@ fn resolve_claude_chat_effort<'a>(
     model: &str,
     config: Option<&'a ClaudeChatReasoningConfig>,
 ) -> Option<(&'a str, String, &'static str)> {
+    let auto_mode = config.is_some_and(|config| {
+        config
+            .effort_value_mode
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|mode| mode == "auto")
+    });
     match config.and_then(|config| config.supports_effort) {
         Some(false) => None,
-        Some(true) => {
+        Some(true) if !auto_mode => {
             let requested = resolve_requested_effort_verbatim(body)?;
             let mode = config.and_then(|config| config.effort_value_mode.as_deref());
             let mapped = map_reasoning_effort(&requested, mode, None)?;
@@ -250,7 +259,7 @@ fn resolve_claude_chat_effort<'a>(
                 .unwrap_or("reasoning_effort");
             Some((param, mapped.to_string(), "provider"))
         }
-        None => {
+        _ => {
             if !supports_reasoning_effort(model) {
                 return None;
             }
@@ -2746,13 +2755,22 @@ mod tests {
             effort_value_mode: Some("deepseek".to_string()),
         };
 
+        // DeepSeek 按官方服务端换算：low→low、medium/high/xhigh→high、max→max。
         let low = anthropic_to_openai_with_reasoning_content_and_effort(
             make_input("low"),
             false,
             Some(&config),
         )
         .unwrap();
-        assert_eq!(low["reasoning_effort"], "high");
+        assert_eq!(low["reasoning_effort"], "low");
+
+        let xhigh = anthropic_to_openai_with_reasoning_content_and_effort(
+            make_input("xhigh"),
+            false,
+            Some(&config),
+        )
+        .unwrap();
+        assert_eq!(xhigh["reasoning_effort"], "high");
 
         let max = anthropic_to_openai_with_reasoning_content_and_effort(
             make_input("max"),
@@ -2761,6 +2779,51 @@ mod tests {
         )
         .unwrap();
         assert_eq!(max["reasoning_effort"], "max");
+    }
+
+    #[test]
+    fn test_provider_reasoning_config_auto_mode_leaves_non_whitelisted_models_to_auto_detection() {
+        // auto 档位不在转换层写非白名单模型，交给 claude_reasoning 的官方识别；
+        // 避免两边各写一次、互相覆盖。
+        let input = json!({
+            "model": "deepseek-v4.1-flash",
+            "max_tokens": 1024,
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "max"},
+            "messages": [{"role": "user", "content": "Hello"}]
+        });
+        let config = ClaudeChatReasoningConfig {
+            supports_effort: Some(true),
+            effort_param: None,
+            effort_value_mode: Some("auto".to_string()),
+        };
+
+        let result =
+            anthropic_to_openai_with_reasoning_content_and_effort(input, false, Some(&config))
+                .unwrap();
+        assert!(result.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn test_provider_reasoning_config_auto_mode_keeps_whitelisted_model_behavior() {
+        // auto 的白名单模型仍由转换层按原逻辑写，claude_reasoning 保持 Unchanged。
+        let input = json!({
+            "model": "gpt-5.4",
+            "max_tokens": 1024,
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "high"},
+            "messages": [{"role": "user", "content": "Hello"}]
+        });
+        let config = ClaudeChatReasoningConfig {
+            supports_effort: Some(true),
+            effort_param: None,
+            effort_value_mode: Some("auto".to_string()),
+        };
+
+        let result =
+            anthropic_to_openai_with_reasoning_content_and_effort(input, false, Some(&config))
+                .unwrap();
+        assert_eq!(result["reasoning_effort"], "high");
     }
 
     #[test]

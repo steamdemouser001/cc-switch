@@ -1475,85 +1475,92 @@ export function ClaudeFormFields({
             {(onClaudeChatReasoningChange ||
               onClaudeClassifierShortcutChange) && (
               <div className="space-y-3 border-t border-border pt-4">
-                {apiFormat === "openai_chat" && onClaudeChatReasoningChange && (
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-0.5">
-                        <FormLabel>
-                          {t("claudeConfig.effortToggle", {
-                            defaultValue: "转发思考强度",
-                          })}
-                        </FormLabel>
-                        <HelpTip
-                          title={t("claudeConfig.effortToggle", {
-                            defaultValue: "转发思考强度",
-                          })}
-                        >
-                          {t("claudeConfig.effortHint", {
-                            defaultValue:
-                              "打开后把客户端 /effort 的档位写进上游请求（默认 reasoning_effort）；不打开时沿用内置模型名白名单，网关映射出的模型名（如 deepseek-*）匹配不上，effort 会被静默丢弃。",
-                          })}
-                        </HelpTip>
-                      </div>
-                      <Switch
-                        checked={claudeChatReasoning?.supportsEffort ?? false}
-                        onCheckedChange={(checked) =>
-                          onClaudeChatReasoningChange({
-                            ...claudeChatReasoning,
-                            supportsEffort: checked,
-                          })
-                        }
-                        aria-label={t("claudeConfig.effortToggle", {
-                          defaultValue: "转发思考强度",
-                        })}
-                      />
-                    </div>
-                    {claudeChatReasoning?.supportsEffort && (
-                      <div className="space-y-1">
-                        <FormLabel>
-                          {t("claudeConfig.effortValueModeLabel", {
-                            defaultValue: "档位映射方式",
-                          })}
-                        </FormLabel>
-                        <Select
-                          value={
-                            claudeChatReasoning?.effortValueMode ??
-                            "passthrough"
-                          }
-                          onValueChange={(value) =>
+                {apiFormat === "openai_chat" &&
+                  reasoningEffort === "auto" &&
+                  onClaudeChatReasoningChange && (
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-0.5">
+                          <FormLabel>
+                            {t("claudeConfig.effortToggle", {
+                              defaultValue: "转发思考强度",
+                            })}
+                          </FormLabel>
+                          <HelpTip
+                            title={t("claudeConfig.effortToggle", {
+                              defaultValue: "转发思考强度",
+                            })}
+                          >
+                            {t("claudeConfig.effortHint", {
+                              defaultValue:
+                                "打开后按下方方式转发客户端 /effort 的档位；不打开时不写这张卡的声明，沿用官方默认（白名单模型照旧，其余模型由官方自动识别）。",
+                            })}
+                          </HelpTip>
+                        </div>
+                        <Switch
+                          checked={claudeChatReasoning?.supportsEffort ?? false}
+                          onCheckedChange={(checked) =>
                             onClaudeChatReasoningChange({
                               ...claudeChatReasoning,
-                              effortValueMode:
-                                value as ClaudeChatEffortValueMode,
+                              supportsEffort: checked,
                             })
                           }
-                        >
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="passthrough">
-                              {t("claudeConfig.effortValueModePassthrough", {
-                                defaultValue: "原样透传（保留 max）",
-                              })}
-                            </SelectItem>
-                            <SelectItem value="deepseek">
-                              {t("claudeConfig.effortValueModeDeepseek", {
-                                defaultValue:
-                                  "DeepSeek（max/xhigh → max，其余 → high）",
-                              })}
-                            </SelectItem>
-                            <SelectItem value="low_high">
-                              {t("claudeConfig.effortValueModeLowHigh", {
-                                defaultValue: "只分低/高两档",
-                              })}
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
+                          aria-label={t("claudeConfig.effortToggle", {
+                            defaultValue: "转发思考强度",
+                          })}
+                        />
                       </div>
-                    )}
-                  </div>
-                )}
+                      {claudeChatReasoning?.supportsEffort && (
+                        <div className="space-y-1">
+                          <FormLabel>
+                            {t("claudeConfig.effortValueModeLabel", {
+                              defaultValue: "档位映射方式",
+                            })}
+                          </FormLabel>
+                          <Select
+                            value={
+                              claudeChatReasoning?.effortValueMode ??
+                              "passthrough"
+                            }
+                            onValueChange={(value) =>
+                              onClaudeChatReasoningChange({
+                                ...claudeChatReasoning,
+                                effortValueMode:
+                                  value as ClaudeChatEffortValueMode,
+                              })
+                            }
+                          >
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="auto">
+                                {t("claudeConfig.effortValueModeAuto", {
+                                  defaultValue: "自动（按官方识别）",
+                                })}
+                              </SelectItem>
+                              <SelectItem value="passthrough">
+                                {t("claudeConfig.effortValueModePassthrough", {
+                                  defaultValue: "原样透传（保留 max）",
+                                })}
+                              </SelectItem>
+                              <SelectItem value="deepseek">
+                                {t("claudeConfig.effortValueModeDeepseek", {
+                                  defaultValue:
+                                    "DeepSeek（low → low，medium/high/xhigh → high，max → max）",
+                                })}
+                              </SelectItem>
+                              <SelectItem value="low_high">
+                                {t("claudeConfig.effortValueModeLowHigh", {
+                                  defaultValue: "只分低/高两档",
+                                })}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                 {onClaudeClassifierShortcutChange && (
                   <div className="flex items-start justify-between gap-3 border-t border-border pt-3">

@@ -173,7 +173,11 @@ export interface CodexChatReasoning {
 export type PromptCacheRoutingMode = "auto" | "enabled" | "disabled";
 
 // Claude Messages -> OpenAI Chat Completions 的 effort 档位映射方式（与 Codex 路径同义）。
-export type ClaudeChatEffortValueMode = "passthrough" | "low_high" | "deepseek";
+export type ClaudeChatEffortValueMode =
+  | "auto"
+  | "passthrough"
+  | "low_high"
+  | "deepseek";
 
 export interface ClaudeChatReasoning {
   // 上游是否接受 effort 参数。不设置时沿用模型名白名单（网关场景通常恒为 false）。
